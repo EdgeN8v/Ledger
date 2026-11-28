@@ -381,14 +381,25 @@ private fun DropChip(
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
             }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { (key, text) ->
-                DropdownMenuItem(
-                    text = { Text(text) },
-                    trailingIcon = { if (key == selectedKey) Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = { open = false; onSelect(key) }
-                )
-            }
+        if (open) {
+            // a small card of pill choices (the same look as the category picker of a bill) instead of a long plain menu
+            AlertDialog(
+                onDismissRequest = { open = false },
+                title = { Text(label, style = MaterialTheme.typography.titleMedium) },
+                text = {
+                    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                    androidx.compose.foundation.layout.FlowRow(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        options.forEach { (key, text) ->
+                            CompactChip(text = text, selected = key == selectedKey, onClick = { open = false; onSelect(key) })
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { open = false }) { Text("取消") } }
+            )
         }
     }
 }
