@@ -2141,3 +2141,10 @@ def test_wallet_to_card_notice_is_not_income(client):
                                      "posted_at_ms": ms(2026, 10, 6, 20, 17)}).json()
     assert r["status"] == "ignored"
     assert not looks_financial("余额宝转出到卡成功 余额宝转出到卡0.13元成功")
+
+
+def test_real_icbc_and_ccb_texts_from_her_phone(client):
+    r = _sms(client, "尾号6068卡12月9日20:23收入(马方怡支付宝余额提现支付宝)359.20元，余额359.20元。【工商银行】", 20, 23, day=9)
+    assert r["transaction"]["account_hint"] == "工商银行6068" and r["transaction"]["is_transfer"] is True
+    r = _sms(client, "【建设银行】蚂蚁（杭州）基金销售有限公司于12月9日20:17向您账户4298银联入账存入0.13元,可用余额14626.91元。", 20, 17, day=9)
+    assert r["transaction"]["account_hint"] == "建设银行4298" and r["transaction"]["is_transfer"] is True
