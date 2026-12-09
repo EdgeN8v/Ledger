@@ -2025,26 +2025,26 @@ def test_a_bank_line_set_aside_for_split_orders_is_left_out_of_the_plain_list_bu
     assert any(t["amount"] == "445.93" for t in client.get("/transactions", params={"limit": 50, "q": "湖远"}).json())
 
 
-def _ali(client, text, h, m, title="你的亲情卡剩余800.00元"):
+def _basket_ali(client, text, h, m, title="你的亲情卡剩余800.00元"):
     return client.post("/ingest", json={"source": "com.eg.android.AlipayGphone", "title": title, "text": text, "posted_at_ms": ms(2026, 10, 6, h, m)}).json()
 
 
-def _list(client, **kw):
+def _basket_list(client, **kw):
     return client.get("/transactions", params={"limit": 100, **kw}).json()
 
 
 def _asides(client):
-    return sorted(t["amount"] for t in _list(client, kind="transfer") if t["is_transfer"] and (t["note"] or "").startswith("一次付款"))
+    return sorted(t["amount"] for t in _basket_list(client, kind="transfer") if t["is_transfer"] and (t["note"] or "").startswith("一次付款"))
 
 
 def _counted(client):
-    return sorted(t["amount"] for t in _list(client) if t["tx_type"] == "expense" and not t["is_transfer"])
+    return sorted(t["amount"] for t in _basket_list(client) if t["tx_type"] == "expense" and not t["is_transfer"])
 
 
 def test_a_basket_split_into_three_and_four_shops_is_put_together(client):
     for h, shops in ((10, ["50.10", "20.20", "30.30"]), (11, ["10.01", "20.02", "30.03", "40.04"])):
         for a in shops:
-            _ali(client, f"M***Y（**怡）使用你赠送的亲情卡消费{a}元", h, 5)
+            _basket_ali(client, f"M***Y（**怡）使用你赠送的亲情卡消费{a}元", h, 5)
         total = sum(float(a) for a in shops)
         _sms(client, f"【建设银行】您账户1234于10月6日{h}:05向支付宝-某店支出{total:.2f}元,可用余额900元。", h, 5)
     assert sorted(_asides(client)) == ["100.10", "100.60"]
@@ -2053,20 +2053,20 @@ def test_a_basket_split_into_three_and_four_shops_is_put_together(client):
 
 def test_two_baskets_placed_back_to_back_are_each_put_together_whatever_order_things_arrive_in(client):
     # first basket: two shops (174.52 + 271.41 = 445.93); right after, a second one: two shops (30.00 + 20.50 = 50.50)
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 14, 58)
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费271.41元", 14, 58)
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费30.00元", 15, 1)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 14, 58)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费271.41元", 14, 58)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费30.00元", 15, 1)
     _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出445.93元,可用余额900元。", 14, 58)
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费20.50元", 15, 1)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费20.50元", 15, 1)
     _sms(client, "【建设银行】您账户1234于10月6日15:01向支付宝-另一家支出50.50元,可用余额850元。", 15, 1)
     assert _asides(client) == ["445.93", "50.50"]
     assert _counted(client) == sorted(["174.52", "271.41", "30.00", "20.50"])
 
 
 def test_a_basket_and_then_a_single_order_right_after(client):
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 14, 58)
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费271.41元", 14, 58)
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费12.34元", 15, 0)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 14, 58)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费271.41元", 14, 58)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费12.34元", 15, 0)
     _sms(client, "【建设银行】您账户1234于10月6日15:00向支付宝-某店支出12.34元,可用余额900元。", 15, 0)
     _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出445.93元,可用余额850元。", 14, 58)
     assert _asides(client) == ["445.93"]
@@ -2074,7 +2074,7 @@ def test_a_basket_and_then_a_single_order_right_after(client):
 
 
 def test_when_one_orders_notice_never_arrives_the_bank_line_still_counts_the_whole_amount(client):
-    _ali(client, "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 14, 58)
+    _basket_ali(client, "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 14, 58)
     _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出445.93元,可用余额900元。", 14, 58)
     assert _asides(client) == []
     assert "445.93" in _counted(client)
