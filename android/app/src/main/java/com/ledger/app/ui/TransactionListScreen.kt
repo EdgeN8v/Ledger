@@ -868,6 +868,10 @@ internal fun TransactionRow(
         tx.occurred_at.substring(5, 10).replace('-', '月') + "日 " + clock else clock
     val refunded = tx.refunded_amount?.toDoubleOrNull() ?: 0.0
     val fullyRefunded = refunded > 0 && refunded >= (tx.amount.toDoubleOrNull() ?: 0.0) - 0.005
+    // a line the server set aside on purpose (one bank deduction that Alipay split into orders; a notice with no bank SMS):
+    // greyed and struck through like a returned item, with its own reason instead of "transfer between own accounts"
+    val asideNote = tx.note?.takeIf { tx.is_transfer && (it.startsWith("一次付款被支付宝拆成") || it.startsWith("没对上银行短信")) }
+    val greyed = fullyRefunded || asideNote != null
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -891,7 +895,7 @@ internal fun TransactionRow(
                     fontWeight = FontWeight.Medium,
                     maxLines = if (fullText) 6 else 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = if (fullyRefunded) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                    color = if (greyed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -927,6 +931,11 @@ internal fun TransactionRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
+                    asideNote != null -> Text(
+                        if (asideNote.startsWith("一次付款")) "⇄ 已按订单分开记, 这条不重复计入" else "⇄ 没对上银行短信, 不计入",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                     tx.is_transfer -> Text(
                         "⇄ 自己账户之间转账,不计收支", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -941,9 +950,9 @@ internal fun TransactionRow(
                 (if (tx.tx_type == "expense") "-¥" else "+¥") + tx.amount,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (fullyRefunded) MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (greyed) MaterialTheme.colorScheme.onSurfaceVariant
                 else if (tx.tx_type == "expense") ExpenseColor else IncomeColor,
-                textDecoration = if (fullyRefunded) TextDecoration.LineThrough else null,
+                textDecoration = if (greyed) TextDecoration.LineThrough else null,
                 maxLines = 1,
                 softWrap = false
             )
