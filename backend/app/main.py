@@ -36,7 +36,7 @@ with SessionLocal() as _db:
     retire_business_trips(_db)
     flag_own_name_transfers(_db)
     adopt_deleted_subs(_db)
-    reconcile_split_payments(_db)
+    reconcile_split_payments(_db, hours=24 * 90)
     classify_all(_db)
     flag_family_card(_db)
     rename_old_subs(_db)

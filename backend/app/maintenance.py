@@ -1,6 +1,7 @@
 """Startup upkeep that keeps existing ledgers in step with code changes."""
 import re
 from typing import Optional
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.clock import now_local
@@ -483,8 +484,10 @@ def reconcile_split_payments(db: Session, ledger_id: Optional[int] = None, hours
             continue                                                 # a wallet notice already joined it: nothing is split
         window = timedelta(minutes=10)
         pool = (db.query(T).filter(T.ledger_id == bank.ledger_id, T.id != bank.id, T.source == models.TxSource.notification,
-                                   T.tx_type == models.TxType.expense, T.is_transfer.is_(False), T.refund_of_id.is_(None),
+                                   T.tx_type == models.TxType.expense, T.refund_of_id.is_(None),
                                    T.is_refund.is_(False), T.amount < bank.amount,
+                                   # a notice already set aside as "no bank SMS" counts again when the sum shows its SMS exists
+                                   or_(T.is_transfer.is_(False), T.note == WALLET_ONLY_NOTE),
                                    T.occurred_at >= bank.occurred_at - window, T.occurred_at <= bank.occurred_at + window)
                 .order_by(T.id).all())
         pool = [t for t in pool if "," not in (t.sources or "") and not (t.sources or "").startswith("sms:")][:8]
@@ -507,7 +510,22 @@ def reconcile_split_payments(db: Session, ledger_id: Optional[int] = None, hours
             if bank.account_hint and not t.account_hint:
                 t.account_hint = bank.account_hint
             t.raw_text = f"{t.raw_text or ''}\n---\n{bank.raw_text or ''}".strip()
+            if t.note == WALLET_ONLY_NOTE:
+                t.is_transfer, t.note = False, None
         bank.is_transfer, bank.needs_review, bank.note = True, False, SPLIT_NOTE
+        # refunds that were filed against the whole bank deduction belong to the order they actually returned: a refund (or a
+        # few part-refunds) adding up exactly to one order's amount moves to that order
+        gone = db.query(T).filter(T.ledger_id == bank.ledger_id, T.refund_of_id == bank.id, T.is_refund.is_(True)).order_by(T.id).all()
+        for order in sorted(chosen, key=lambda t: -t.amount):
+            if not gone:
+                break
+            for n in range(1, min(len(gone), 4) + 1):
+                hit = next((c for c in combinations(gone, n) if sum((r.amount for r in c), Decimal(0)) == order.amount), None)
+                if hit:
+                    for r in hit:
+                        r.refund_of_id = order.id
+                    gone = [r for r in gone if r not in hit]
+                    break
         done += 1
     if done:
         db.commit()

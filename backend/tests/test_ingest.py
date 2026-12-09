@@ -1974,3 +1974,42 @@ def test_a_bank_deduction_that_no_orders_add_up_to_is_left_alone(client):
     _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出500.00元,可用余额900元。", 14, 58)
     rows = client.get("/transactions", params={"limit": 50}).json()
     assert [t for t in rows if t["amount"] == "500.00"][0]["is_transfer"] is False
+
+
+def test_orders_already_set_aside_as_wallet_only_count_again_when_their_sum_matches_a_bank_deduction(client):
+    from app import maintenance, models
+    from app.database import SessionLocal
+    ali = lambda title, text, m: client.post("/ingest", json={"source": "com.eg.android.AlipayGphone", "title": title, "text": text, "posted_at_ms": ms(2026, 10, 6, 14, m)}).json()
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 58)
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费271.41元", 58)
+    db = SessionLocal()
+    for t in db.query(models.Transaction).filter(models.Transaction.amount.in_([174.52, 271.41])):
+        t.is_transfer, t.note = True, maintenance.WALLET_ONLY_NOTE          # what the 30-minute sweep did before the bank line existed
+    db.commit(); db.close()
+    _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-苏州湖远宠物用品有限公司支出445.93元,可用余额900元。", 14, 58)
+    rows = {t["amount"]: t for t in client.get("/transactions", params={"limit": 50}).json()}
+    assert rows["174.52"]["is_transfer"] is False and rows["271.41"]["is_transfer"] is False
+    assert rows["445.93"]["is_transfer"] is True
+
+
+def test_part_refunds_filed_against_the_bank_deduction_move_to_the_order_they_returned(client):
+    from app import maintenance, models
+    from app.database import SessionLocal
+    ali = lambda title, text, m: client.post("/ingest", json={"source": "com.eg.android.AlipayGphone", "title": title, "text": text, "posted_at_ms": ms(2026, 10, 6, 14, m)}).json()
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费273.87元", 58)
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费131.34元", 58)
+    _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出405.21元,可用余额900元。", 14, 58)
+    with SessionLocal() as db:
+        by = {str(t.amount): t for t in db.query(models.Transaction).all()}
+        bank, big = by["405.21"], by["273.87"]
+        assert bank.is_transfer and not big.is_transfer
+        for amt in ("164.66", "109.21"):
+            db.add(models.Transaction(ledger_id=bank.ledger_id, user_id=bank.user_id, tx_type=models.TxType.income, amount=amt, is_refund=True,
+                                      refund_of_id=bank.id, occurred_at=bank.occurred_at, source=models.TxSource.notification, sources="alipay", merchant="某店"))
+        bank.is_transfer, bank.note, bank.needs_review = False, None, False          # as it was before the rule existed
+        for t in db.query(models.Transaction).filter(models.Transaction.amount.in_([273.87, 131.34])):
+            t.sources = "alipay"
+        db.commit()
+        maintenance.reconcile_split_payments(db, hours=24 * 3650)
+        refunds = db.query(models.Transaction).filter(models.Transaction.is_refund.is_(True)).all()
+        assert sorted(r.refund_of_id for r in refunds) == [big.id, big.id]
