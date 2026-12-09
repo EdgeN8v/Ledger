@@ -1934,3 +1934,43 @@ def test_a_phone_can_send_its_popup_trace_to_be_read_later(client):
     rows = db.query(models.DeviceLog).order_by(models.DeviceLog.id).all()
     db.close()
     assert [r.text for r in rows][-2:] == ["11-25 23:51:22 notice alipay", "11-25 23:51:23 show 111.34"] and rows[-1].device == "abcdef12"
+
+
+def _split_basket(client, bank_first: bool):
+    ali = lambda title, text, m: client.post("/ingest", json={"source": "com.eg.android.AlipayGphone", "title": title, "text": text, "posted_at_ms": ms(2026, 10, 6, 14, m)}).json()
+    bank = lambda: _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-苏州湖远宠物用品有限公司支出445.93元,可用余额900元。", 14, 58)
+    if bank_first:
+        bank()
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 58)
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费271.41元", 58)
+    if not bank_first:
+        bank()
+    ali("交易提醒", "你收到一笔271.41元退款,点此查看账单详情!", 59)
+    _sms(client, "【建设银行】支付宝于10月6日14:58向您账户1234消费退货存入271.41元,可用余额1171.41元。", 14, 59)
+
+
+def _spent(client) -> float:
+    rows = client.get("/transactions", params={"limit": 50}).json()
+    return sum(float(t["amount"]) for t in rows if t["tx_type"] == "expense" and not t["is_transfer"])
+
+
+def test_one_bank_deduction_announced_as_several_alipay_orders_counts_once_bank_sms_last(client):
+    _split_basket(client, bank_first=False)
+    rows = client.get("/transactions", params={"limit": 50}).json()
+    assert [t for t in rows if t["amount"] == "445.93"][0]["is_transfer"] is True        # the bank line is set aside
+    assert abs(_spent(client) - (174.52 + 271.41)) < 0.001                                # the orders are the record (271.41 comes back as a refund)
+
+
+def test_one_bank_deduction_announced_as_several_alipay_orders_counts_once_bank_sms_first(client):
+    _split_basket(client, bank_first=True)
+    rows = client.get("/transactions", params={"limit": 50}).json()
+    assert [t for t in rows if t["amount"] == "445.93"][0]["is_transfer"] is True
+    assert abs(_spent(client) - (174.52 + 271.41)) < 0.001
+
+
+def test_a_bank_deduction_that_no_orders_add_up_to_is_left_alone(client):
+    ali = lambda title, text, m: client.post("/ingest", json={"source": "com.eg.android.AlipayGphone", "title": title, "text": text, "posted_at_ms": ms(2026, 10, 6, 14, m)}).json()
+    ali("你的亲情卡剩余800.00元", "M***Y（**怡）使用你赠送的亲情卡消费174.52元", 58)
+    _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出500.00元,可用余额900元。", 14, 58)
+    rows = client.get("/transactions", params={"limit": 50}).json()
+    assert [t for t in rows if t["amount"] == "500.00"][0]["is_transfer"] is False

@@ -457,3 +457,58 @@ def adopt_deleted_subs(db: Session) -> None:
         for name, subs in found.items():
             subcats.save_list(db, l, "~" + name, subcats.retired_of(l.id, name) + subs)
     db.commit()
+
+
+SPLIT_NOTE = "一次付款被支付宝拆成了几笔订单,已按订单记,这条银行扣款不重复计入"
+
+
+def reconcile_split_payments(db: Session, ledger_id: Optional[int] = None, hours: int = 72) -> int:
+    """One bank deduction can be announced by Alipay as several separate orders (a basket split over shops, a threshold-
+    discount top-up item later refunded ...): the bank SMS then says 445.93 while the notices say 174.52 and 271.41, and no
+    notice matches the SMS by amount. The result used to be both counted. When the orders of one minute-window that no bank
+    SMS has joined add up EXACTLY to a bank deduction, the orders are the record (each keeps its own note, category and
+    refund) and the bank line is set aside, saying why. Runs after every ingest and at startup; safe to repeat."""
+    from datetime import timedelta
+    from decimal import Decimal
+    from itertools import combinations
+    T = models.Transaction
+    since = now_local() - timedelta(hours=hours)
+    q = db.query(T).filter(T.source == models.TxSource.sms, T.tx_type == models.TxType.expense, T.is_transfer.is_(False),
+                           T.refund_of_id.is_(None), T.is_refund.is_(False), T.created_at >= since)
+    if ledger_id:
+        q = q.filter(T.ledger_id == ledger_id)
+    done = 0
+    for bank in q.order_by(T.id).all():
+        if "," in (bank.sources or "") or not (bank.sources or "").startswith("sms:"):
+            continue                                                 # a wallet notice already joined it: nothing is split
+        window = timedelta(minutes=10)
+        pool = (db.query(T).filter(T.ledger_id == bank.ledger_id, T.id != bank.id, T.source == models.TxSource.notification,
+                                   T.tx_type == models.TxType.expense, T.is_transfer.is_(False), T.refund_of_id.is_(None),
+                                   T.is_refund.is_(False), T.amount < bank.amount,
+                                   T.occurred_at >= bank.occurred_at - window, T.occurred_at <= bank.occurred_at + window)
+                .order_by(T.id).all())
+        pool = [t for t in pool if "," not in (t.sources or "") and not (t.sources or "").startswith("sms:")][:8]
+        chosen = None
+        for n in range(2, len(pool) + 1):
+            for combo in combinations(pool, n):
+                if sum((t.amount for t in combo), Decimal(0)) == bank.amount:
+                    chosen = combo
+                    break
+            if chosen:
+                break
+        if not chosen:
+            continue
+        for t in chosen:
+            seen = set(filter(None, (t.sources or "").split(",")))
+            seen.add(bank.sources)
+            t.sources = ",".join(sorted(seen))
+            if not (t.merchant or "").strip() and bank.merchant:
+                t.merchant = bank.merchant
+            if bank.account_hint and not t.account_hint:
+                t.account_hint = bank.account_hint
+            t.raw_text = f"{t.raw_text or ''}\n---\n{bank.raw_text or ''}".strip()
+        bank.is_transfer, bank.needs_review, bank.note = True, False, SPLIT_NOTE
+        done += 1
+    if done:
+        db.commit()
+    return done

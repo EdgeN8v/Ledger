@@ -17,7 +17,7 @@ from app.deps import get_current_user
 from app.parsers import Parsed, clean_text, looks_financial, parse_message
 from app.fixed import category_name_for, load
 from app.refunds import link_refund, relink_orphans
-from app.maintenance import WALLET_ONLY_NOTE, sweep_wallet_only
+from app.maintenance import WALLET_ONLY_NOTE, reconcile_split_payments, sweep_wallet_only
 from app.merchants import UNNAMED_DEDUCTION, is_unnamed_deduction, rule_applies
 from app.maintenance import is_own_name
 from app.flights import MILEAGE, is_issued_note, looks_like_ticket, parse_flights, store_flights
@@ -434,6 +434,7 @@ def ingest(
     )
     db.add(ev)
     db.commit()
+    reconcile_split_payments(db, user.ledger_id, hours=3)
     sweep_wallet_only(db, user.ledger_id)
     if tx:
         db.refresh(tx)
