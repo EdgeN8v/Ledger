@@ -101,6 +101,10 @@ def list_transactions(
         query = query.filter(T.sub.is_(None) if sub == "__none__" else T.sub == sub)
     if tx_type in ("expense", "income"):
         query = query.filter(T.tx_type == models.TxType(tx_type))
+    if kind != "transfer" and not q:
+        # lines the server set aside on purpose (one bank deduction already recorded as its Alipay orders; a wallet notice no
+        # bank SMS ever joined) are bookkeeping, not events: the plain list leaves them out, "只看转账" and a search still find them
+        query = query.filter(~(T.is_transfer.is_(True) & (T.note.like("一次付款被支付宝拆成%") | T.note.like("没对上银行短信%"))))
     if kind == "transfer":
         query = query.filter(T.is_transfer.is_(True))
     elif kind == "normal":

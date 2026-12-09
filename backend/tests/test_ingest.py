@@ -1410,7 +1410,8 @@ def test_a_wallet_notice_no_bank_sms_joined_is_set_aside_and_counts_again_if_the
             x.created_at = x.created_at - timedelta(hours=1)
         db.commit()
         assert sweep_wallet_only(db) == 1
-    t = [x for x in client.get("/transactions", params={"limit": 50}).json() if x["amount"] == "7.90"][0]
+    assert not [x for x in client.get("/transactions", params={"limit": 50}).json() if x["amount"] == "7.90"]       # left out of the plain list
+    t = [x for x in client.get("/transactions", params={"limit": 50, "kind": "transfer"}).json() if x["amount"] == "7.90"][0]
     assert t["is_transfer"] is True and t["note"] == WALLET_ONLY_NOTE
     s = client.get("/transactions/summary/monthly", params={"year": 2026, "month": 10}).json()
     assert float(s["total_expense"]) == 0
@@ -1956,14 +1957,14 @@ def _spent(client) -> float:
 
 def test_one_bank_deduction_announced_as_several_alipay_orders_counts_once_bank_sms_last(client):
     _split_basket(client, bank_first=False)
-    rows = client.get("/transactions", params={"limit": 50}).json()
+    rows = client.get("/transactions", params={"limit": 50, "kind": "transfer"}).json()
     assert [t for t in rows if t["amount"] == "445.93"][0]["is_transfer"] is True        # the bank line is set aside
     assert abs(_spent(client) - (174.52 + 271.41)) < 0.001                                # the orders are the record (271.41 comes back as a refund)
 
 
 def test_one_bank_deduction_announced_as_several_alipay_orders_counts_once_bank_sms_first(client):
     _split_basket(client, bank_first=True)
-    rows = client.get("/transactions", params={"limit": 50}).json()
+    rows = client.get("/transactions", params={"limit": 50, "kind": "transfer"}).json()
     assert [t for t in rows if t["amount"] == "445.93"][0]["is_transfer"] is True
     assert abs(_spent(client) - (174.52 + 271.41)) < 0.001
 
@@ -1989,7 +1990,8 @@ def test_orders_already_set_aside_as_wallet_only_count_again_when_their_sum_matc
     _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-苏州湖远宠物用品有限公司支出445.93元,可用余额900元。", 14, 58)
     rows = {t["amount"]: t for t in client.get("/transactions", params={"limit": 50}).json()}
     assert rows["174.52"]["is_transfer"] is False and rows["271.41"]["is_transfer"] is False
-    assert rows["445.93"]["is_transfer"] is True
+    assert "445.93" not in rows
+    assert client.get("/transactions", params={"limit": 50, "kind": "transfer"}).json()[0]["amount"] == "445.93"
 
 
 def test_part_refunds_filed_against_the_bank_deduction_move_to_the_order_they_returned(client):
@@ -2013,3 +2015,11 @@ def test_part_refunds_filed_against_the_bank_deduction_move_to_the_order_they_re
         maintenance.reconcile_split_payments(db, hours=24 * 3650)
         refunds = db.query(models.Transaction).filter(models.Transaction.is_refund.is_(True)).all()
         assert sorted(r.refund_of_id for r in refunds) == [big.id, big.id]
+
+
+def test_a_bank_line_set_aside_for_split_orders_is_left_out_of_the_plain_list_but_still_findable(client):
+    _split_basket(client, bank_first=False)
+    plain = client.get("/transactions", params={"limit": 50}).json()
+    assert not any(t["amount"] == "445.93" for t in plain) and any(t["amount"] == "174.52" for t in plain)
+    assert any(t["amount"] == "445.93" for t in client.get("/transactions", params={"limit": 50, "kind": "transfer"}).json())
+    assert any(t["amount"] == "445.93" for t in client.get("/transactions", params={"limit": 50, "q": "湖远"}).json())
