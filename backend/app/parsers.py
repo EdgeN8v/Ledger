@@ -24,6 +24,8 @@ _GROUP_PREFIX = re.compile(r"^\s*\[\d+条\]\s*")
 _REFUND = re.compile(r"退款|退货|退还|退回|已退")
 _PROMO = re.compile(r"券|优惠|失效|过期|满\d+减|立减金|抢购|秒杀|福利")
 _SUMMARY = re.compile(r"共计|合计|总计|累计|账单已出|已出账|昨日.{0,8}(?:账单|支出|消费)|本月.{0,6}(?:账单|支出|消费)")
+# money moving between the person's own wallet and own card: "余额宝转出到卡成功", "支付宝余额提现", "转入余额宝"
+_OWN_MOVE = re.compile(r"余额宝(?:转出|转入|快速)|零钱通(?:转出|转入)|提现|转出到卡|转入.{0,4}余额宝|余额.{0,3}转入银行卡")
 _PAID = re.compile(r"支出|已支付|支付成功|付款|扣款|扣费|消费|退款|收到|到账|收款|转账")
 
 
@@ -60,7 +62,7 @@ _clean = clean_text
 
 def looks_financial(text: str) -> bool:
     text = _clean(text)
-    if _NOISE.search(text):
+    if _NOISE.search(text) or _OWN_MOVE.search(text):
         return False
     kw_alt = "|".join(ALL_KW)
     # a keyword right before an amount ("支出19.9元", "转出资金0.01元"), not just both appearing in an ad
@@ -103,6 +105,11 @@ def _bank_sms(text: str, posted_at: datetime) -> Optional[Parsed]:
     other = re.search(r"对方户名[:：]\s*([^\s,，。;；]{1,30})", text)
     if other:
         merchant = other.group(1)
+    if merchant is None:
+        # ICBC style: "...12月9日20:23收入(马方怡支付宝余额提现支付宝)359.20元"
+        memo = re.search(rf"(?:{kw_alt})\(([^)]{{1,30}})\)", text)
+        if memo:
+            merchant = memo.group(1)
 
     acct = re.search(r"(?:账户|尾号|卡号?)\s*\*?(\d{4})", text)
     bal = re.search(rf"余额[^0-9]{{0,6}}{AMT}", text)
@@ -116,7 +123,7 @@ def _bank_sms(text: str, posted_at: datetime) -> Optional[Parsed]:
         occurred_at=occurred,
         balance=_money(bal.group(1)) if bal else None,
         is_refund=kw in IN_KW and _REFUND.search(text) is not None,
-        is_transfer="信用卡还款" in text,
+        is_transfer="信用卡还款" in text or _OWN_MOVE.search(text) is not None,
     )
 
 
@@ -132,6 +139,8 @@ def _wallet(text: str, title: str, channel: str) -> Optional[Parsed]:
     """WeChat Pay / Alipay payment notifications. Templates are written from general knowledge of the
     wording and are refined from real captured samples (unmatched ones are stored as 'failed')."""
     blob = f"{title} {text}"
+    if _OWN_MOVE.search(blob):
+        return None                       # 余额宝转出到卡: the person's own money changing pocket, not income
     if _PROMO.search(blob) and not _PAID.search(text):
         return None                       # "你的淘宝闪购满29减8元券今晚失效": a coupon ad, the amount in it was never paid
     if _SUMMARY.search(blob):

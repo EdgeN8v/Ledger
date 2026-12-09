@@ -2121,3 +2121,23 @@ def test_a_repeat_order_of_the_same_amount_as_one_split_part_is_still_told_apart
     _repeat_of_one_shop(client, "bank1_first")
     spent = sorted(t["amount"] for t in _day24(client) if t["tx_type"] == "expense" and not t["is_transfer"])
     assert spent == ["174.52", "174.52", "271.41"]
+
+
+def test_wifes_icbc_and_ccb_cards_are_recognised(client):
+    r = _sms(client, "您尾号6068卡12月9日20:23收入(马方怡支付宝余额提现支付宝)359.20元,余额359.20元。【工商银行】", 20, 23, day=9)
+    assert r["status"] == "created"
+    assert r["transaction"]["account_hint"] == "工商银行6068"
+    assert r["transaction"]["is_transfer"] is True          # her own Alipay money landing on her own card
+    r = _sms(client, "【建设银行】您尾号4298的储蓄卡账户12月9日20:17入账人民币0.13元,活期余额14626.91元。", 20, 17, day=9)
+    assert r["status"] == "created"
+    assert r["transaction"]["account_hint"] == "建设银行4298"
+    by = {a["name"]: float(a["balance"]) for a in client.get("/accounts").json()["accounts"]}
+    assert by["工商银行6068"] == 359.20 and by["建设银行4298"] == 14626.91
+
+
+def test_wallet_to_card_notice_is_not_income(client):
+    r = client.post("/ingest", json={"source": "com.eg.android.AlipayGphone", "title": "余额宝转出到卡成功",
+                                     "text": "余额宝转出到卡0.13元成功，本次余额宝快速到账服务由中信银行提供",
+                                     "posted_at_ms": ms(2026, 10, 6, 20, 17)}).json()
+    assert r["status"] == "ignored"
+    assert not looks_financial("余额宝转出到卡成功 余额宝转出到卡0.13元成功")
