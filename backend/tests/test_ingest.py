@@ -2078,3 +2078,46 @@ def test_when_one_orders_notice_never_arrives_the_bank_line_still_counts_the_who
     _sms(client, "【建设银行】您账户1234于10月6日14:58向支付宝-某店支出445.93元,可用余额900元。", 14, 58)
     assert _asides(client) == []
     assert "445.93" in _counted(client)
+
+
+def _repeat_of_one_shop(client, order):
+    # a basket of two shops (174.52 + 271.41, one bank deduction 445.93) and, minutes later, one more order of exactly 174.52
+    # (its own bank deduction 174.52). Both phones announce each payment; the notices of the repeat read word for word like the first.
+    def pair(text_his, text_her, h, m, s, k):
+        _ali(client, text_his, h, m, s, device="his", key=f"k{k}a")
+        _ali(client, text_her, h, m, s + 1, device="her", key=f"k{k}b")
+    pair("M***Y（**怡）使用你赠送的亲情卡消费174.52元", "你有一笔174.52元的支出，点此查看详情。", 14, 58, 22, 1)
+    pair("M***Y（**怡）使用你赠送的亲情卡消费271.41元", "你有一笔271.41元的支出，点此查看详情。", 14, 58, 23, 2)
+    bank1 = lambda: _sms(client, "【建设银行】您账户1234于10月24日14:58向支付宝-某店支出445.93元,可用余额900元。", 14, 58, day=24)
+    bank2 = lambda: _sms(client, "【建设银行】您账户1234于10月24日15:03向支付宝-某店支出174.52元,可用余额725.48元。", 15, 3, day=24)
+    if order == "bank1_first":
+        bank1()
+    pair("M***Y（**怡）使用你赠送的亲情卡消费174.52元", "你有一笔174.52元的支出，点此查看详情。", 15, 3, 10, 3)
+    if order == "bank1_first":
+        bank2()
+    elif order == "bank2_first":
+        bank2(); bank1()
+    else:
+        bank1(); bank2()
+
+
+def _day24(client):
+    return [t for t in client.get("/transactions", params={"limit": 100}).json() if t["occurred_at"].startswith("2026-10-24")]
+
+
+def test_a_repeat_order_of_the_same_amount_as_one_split_part_is_still_told_apart_bank_sms_in_order(client):
+    _repeat_of_one_shop(client, "in_order")
+    spent = sorted(t["amount"] for t in _day24(client) if t["tx_type"] == "expense" and not t["is_transfer"])
+    assert spent == ["174.52", "174.52", "271.41"]
+
+
+def test_a_repeat_order_of_the_same_amount_as_one_split_part_is_still_told_apart_repeat_bank_first(client):
+    _repeat_of_one_shop(client, "bank2_first")
+    spent = sorted(t["amount"] for t in _day24(client) if t["tx_type"] == "expense" and not t["is_transfer"])
+    assert spent == ["174.52", "174.52", "271.41"]
+
+
+def test_a_repeat_order_of_the_same_amount_as_one_split_part_is_still_told_apart_basket_bank_before_the_repeat(client):
+    _repeat_of_one_shop(client, "bank1_first")
+    spent = sorted(t["amount"] for t in _day24(client) if t["tx_type"] == "expense" and not t["is_transfer"])
+    assert spent == ["174.52", "174.52", "271.41"]
